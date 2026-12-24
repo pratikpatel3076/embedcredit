@@ -675,7 +675,7 @@ async function seedDatabase(force = false) {
     ]);
     console.log("[seed] force reseed — cleared collections");
   }
-  await seedUsers();
+  if (process.env.NODE_ENV === "development") await seedUsers(); // these passwords are published
   await seedLenders();
   await seedApplicationsAndRoutes();
   await seedConsumerData();

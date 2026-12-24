@@ -7,7 +7,7 @@ const LoanOffer = require("../models/LoanOffer");
 const LoanApplication = require("../models/LoanApplication");
 const LenderProduct = require("../models/LenderProduct");
 const ApplicationRoute = require("../models/ApplicationRoute");
-const { authenticate, requireRole } = require("../middleware/auth");
+const { authenticate, requireRole, canAccessApplication } = require("../middleware/auth");
 const asyncHandler = require("../utils/asyncHandler");
 const { nextIntentId, nextOfferId, nextApplicationId, nextConsentId } = require("../utils/idGenerator");
 const { matchMarketplaceOffers } = require("../services/creditEngine");
@@ -18,6 +18,13 @@ const aaService = require("../services/aaService");
 const consentService = require("../services/consent.service");
 
 const router = express.Router();
+
+// Consumers act only for themselves; a userId in the request counts for staff roles only
+const requestedUserId = (req) =>
+  req.user.role === "USER" ? null : req.query?.userId || req.body?.userId;
+
+const ownsIntent = (req, intent) =>
+  req.user.role !== "USER" || intent?.userId === (req.user.userId || req.user.sub);
 
 // GET /api/profile
 router.get(
@@ -157,7 +164,7 @@ router.get(
   authenticate,
   asyncHandler(async (req, res) => {
     const user = await User.findById(req.user.sub);
-    const userIdKey = req.query?.userId || user?.userId || req.user.userId || (req.user.role === "USER" ? req.user.sub : "USR-001");
+    const userIdKey = requestedUserId(req) || user?.userId || req.user.userId || (req.user.role === "USER" ? req.user.sub : "USR-001");
     const summary = await consentService.getConsentSummary(userIdKey);
     return res.json(summary);
   })
@@ -169,7 +176,7 @@ router.get(
   authenticate,
   asyncHandler(async (req, res) => {
     const user = await User.findById(req.user.sub);
-    const userIdKey = req.query?.userId || user?.userId || req.user.userId || (req.user.role === "USER" ? req.user.sub : "USR-001");
+    const userIdKey = requestedUserId(req) || user?.userId || req.user.userId || (req.user.role === "USER" ? req.user.sub : "USR-001");
     
     let query = {};
     if (req.user.role === "ADMIN" && !req.query.userId) {
@@ -190,7 +197,7 @@ router.post(
   authenticate,
   asyncHandler(async (req, res) => {
     const user = await User.findById(req.user.sub);
-    const userIdKey = req.body?.userId || user?.userId || (req.user.role === "USER" ? req.user.sub : "USR-001");
+    const userIdKey = requestedUserId(req) || user?.userId || (req.user.role === "USER" ? req.user.sub : "USR-001");
     const { consentType, purpose, dataCategory, provider, durationDays, source, metadata } = req.body || {};
 
     const consent = await consentService.grantConsent({
@@ -216,7 +223,7 @@ router.post(
   authenticate,
   asyncHandler(async (req, res) => {
     const user = await User.findById(req.user.sub);
-    const userIdKey = req.body?.userId || user?.userId || (req.user.role === "USER" ? req.user.sub : "USR-001");
+    const userIdKey = requestedUserId(req) || user?.userId || (req.user.role === "USER" ? req.user.sub : "USR-001");
     const { consents = [], source = "CONSUMER_CONSENT_CENTER", applicationId } = req.body || {};
 
     const results = await consentService.grantBatchConsents({
@@ -348,7 +355,7 @@ router.post(
     }
 
     const intent = await LoanIntent.findOne({ id: rawId.trim() });
-    if (!intent) {
+    if (!intent || !ownsIntent(req, intent)) {
       return res.status(404).json({
         success: false,
         error: { code: "LOAN_INTENT_NOT_FOUND", message: "Loan intent not found" },
@@ -432,6 +439,8 @@ router.get(
       });
     }
 
+    if (!ownsIntent(req, await LoanIntent.findOne({ id: rawId.trim() }))) return res.json([]);
+
     const offers = await LoanOffer.find({ loanIntentId: rawId.trim() }).sort({ interestRate: 1 });
     return res.json(offers);
   })
@@ -452,7 +461,8 @@ router.post(
     }
 
     const offer = await LoanOffer.findOne({ id: rawId.trim() });
-    if (!offer) {
+    const intent = offer && (await LoanIntent.findOne({ id: offer.loanIntentId }));
+    if (!offer || !ownsIntent(req, intent)) {
       return res.status(404).json({
         success: false,
         error: { code: "OFFER_NOT_FOUND", message: "Offer not found" },
@@ -466,7 +476,6 @@ router.post(
       });
     }
 
-    const intent = await LoanIntent.findOne({ id: offer.loanIntentId });
     const user = await User.findById(req.user.sub);
     const userIdKey = user?.userId || req.user.sub;
     const creditProfile = await CreditProfile.findOne({ userId: userIdKey });
@@ -595,7 +604,8 @@ router.get(
     const limit = parseInt(req.query.limit) || 20;
     const skip = (page - 1) * limit;
 
-    const query = { $or: [{ userId: userIdKey }, { pan: user?.pan }] };
+    // Not by PAN: anyone can type any PAN into their own profile
+    const query = { userId: userIdKey };
     const total = await LoanApplication.countDocuments(query);
     const apps = await LoanApplication.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit);
 
@@ -628,6 +638,7 @@ router.get(
 router.get(
   "/loans/:id",
   authenticate,
+  canAccessApplication,
   asyncHandler(async (req, res) => {
     const userIdentifier = req.user.userId || req.user.sub;
     try {
@@ -643,6 +654,7 @@ router.get(
 router.get(
   "/loans/:id/repayment-schedule",
   authenticate,
+  canAccessApplication,
   asyncHandler(async (req, res) => {
     const userIdentifier = req.user.userId || req.user.sub;
     try {
@@ -660,6 +672,7 @@ router.post(
   authenticate,
   prohibitAdminMutation,
   requireRole("USER", "LENDER", "DLA"),
+  canAccessApplication,
   asyncHandler(async (req, res) => {
     const userIdentifier = req.user.userId || req.user.sub;
     const { installmentId, amount, paymentMethod, paymentReference, idempotencyKey } = req.body || {};
@@ -689,6 +702,7 @@ router.post(
   authenticate,
   prohibitAdminMutation,
   requireRole("USER", "LENDER", "DLA"),
+  canAccessApplication,
   asyncHandler(async (req, res) => {
     const userIdentifier = req.user.userId || req.user.sub;
     const { amount, paymentMethod, paymentReference, idempotencyKey } = req.body || {};
@@ -718,6 +732,7 @@ router.post(
   authenticate,
   prohibitAdminMutation,
   requireRole("USER", "LENDER"),
+  canAccessApplication,
   asyncHandler(async (req, res) => {
     const userIdentifier = req.user.userId || req.user.sub;
     const { paymentMethod, paymentReference } = req.body || {};
@@ -741,6 +756,7 @@ router.post(
 router.get(
   "/loans/:id/repayments",
   authenticate,
+  canAccessApplication,
   asyncHandler(async (req, res) => {
     const repayments = await Repayment.find({ loanId: req.params.id }).sort({ createdAt: -1 });
     return res.json({ repayments });

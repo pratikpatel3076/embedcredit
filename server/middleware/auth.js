@@ -1,6 +1,7 @@
 // ── JWT auth + role-based access control ─────────────────────────
 const jwt = require("jsonwebtoken");
 const { JWT_EXPIRES_IN } = require("../config/constants");
+const JWT_SECRET = require("../config/jwtSecret");
 
 function authenticate(req, res, next) {
   const header = req.headers.authorization || "";
@@ -13,7 +14,7 @@ function authenticate(req, res, next) {
     });
   }
   try {
-    req.user = jwt.verify(token, process.env.JWT_SECRET || "vantage_credit_secret_key_2026");
+    req.user = jwt.verify(token, JWT_SECRET);
     next();
   } catch (e) {
     return res.status(401).json({
@@ -48,6 +49,7 @@ function requireRole(...roles) {
 // Role-scoped single-application access.
 //   DLA    -> only applications the DLA originated (dlaId match)
 //   LENDER -> only applications routed to that lender's product
+//   USER   -> only their own applications
 //   ADMIN  -> any
 // Attaches the loaded document to req.application.
 async function canAccessApplication(req, res, next) {
@@ -60,6 +62,9 @@ async function canAccessApplication(req, res, next) {
   if (req.user.role === "ADMIN") return next();
   if (req.user.role === "DLA" && app.dlaId === req.user.dlaId) return next();
   if (req.user.role === "LENDER" && app.routedTo === req.user.lenderId) {
+    return next();
+  }
+  if (req.user.role === "USER" && app.userId === (req.user.userId || req.user.sub)) {
     return next();
   }
   return res.status(403).json({ error: "Not authorized to access this application" });

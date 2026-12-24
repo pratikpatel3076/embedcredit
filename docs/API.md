@@ -21,6 +21,7 @@ are held in memory by the client (never localStorage).
 | ADMIN  | `admin` / `Admin@123` | Full access, onboard lenders, admin endpoints |
 
 Credentials are configurable via `SEED_*` env vars (see `.env.example`).
+The logins above only work with `NODE_ENV=development`, because anyone can read them here.
 
 ### POST /api/auth/login — public
 ```json

@@ -2,8 +2,24 @@ const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 const User = require("../models/User");
 
+// These logins are published in this repo, so they only work in development.
+const DEMO_LOGINS = { admin: "Admin@123", dla1: "Dla@123", lender1: "Lender@123", user1: "User@123" };
+const LOCKED = "locked"; // not a bcrypt hash, so no password matches it
+
+async function lockDemoLogins() {
+  for (const [username, password] of Object.entries(DEMO_LOGINS)) {
+    const user = await User.findOne({ username });
+    if (user && (await bcrypt.compare(password, user.passwordHash))) {
+      user.passwordHash = LOCKED;
+      await user.save();
+    }
+  }
+}
+
 // Seeds the platform users (one per role) on boot.
 async function seedUsers() {
+  const development = process.env.NODE_ENV === "development";
+  if (!development) await lockDemoLogins();
   const defaults = [
     {
       username: process.env.SEED_ADMIN_USERNAME || "admin",
@@ -40,8 +56,15 @@ async function seedUsers() {
 
   for (const d of defaults) {
     const exists = await User.findOne({ username: d.username });
-    if (exists) continue;
-    const passwordHash = await bcrypt.hash(d.password, 10);
+    const usable = development || !Object.values(DEMO_LOGINS).includes(d.password);
+    if (!usable) console.warn(`[db] login "${d.username}" is locked: it has no private password (see .env.example)`);
+    if (exists && (exists.passwordHash !== LOCKED || !usable)) continue;
+    const passwordHash = usable ? await bcrypt.hash(d.password, 10) : LOCKED;
+    if (exists) {
+      exists.passwordHash = passwordHash;
+      await exists.save();
+      continue;
+    }
     const { password, ...rest } = d;
     await User.create({ ...rest, passwordHash });
     console.log(`[db] seeded user "${d.username}" (${d.role})`);

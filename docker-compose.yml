@@ -6,7 +6,7 @@ services:
     container_name: vantage-mongo
     restart: unless-stopped
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongo-data:/data/db
     healthcheck:
@@ -20,7 +20,7 @@ services:
     container_name: vantage-server
     restart: unless-stopped
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     environment:
       MONGODB_URI: mongodb://mongo:27017/vantage_credit
       JWT_SECRET: ${JWT_SECRET:-change_this_in_production}
@@ -45,7 +45,7 @@ services:
     container_name: vantage-client
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       VITE_PROXY_TARGET: http://server:5000
     depends_on:

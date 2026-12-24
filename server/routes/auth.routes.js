@@ -5,6 +5,7 @@ const User = require("../models/User");
 const CreditProfile = require("../models/CreditProfile");
 const { authenticate } = require("../middleware/auth");
 const { JWT_EXPIRES_IN } = require("../config/constants");
+const JWT_SECRET = require("../config/jwtSecret");
 const asyncHandler = require("../utils/asyncHandler");
 const { nextUserId } = require("../utils/idGenerator");
 const { logCompliance } = require("../middleware/rbiCompliance");
@@ -12,7 +13,6 @@ const { logCompliance } = require("../middleware/rbiCompliance");
 const router = express.Router();
 
 function signToken(user) {
-  const secret = process.env.JWT_SECRET || "vantage_credit_secret_key_2026";
   const payload = {
     sub: user._id.toString(),
     username: user.username,
@@ -21,7 +21,7 @@ function signToken(user) {
     lenderId: user.lenderId || (user.username === "lender1" ? "L001" : null),
     userId: user.userId || null,
   };
-  return jwt.sign(payload, secret, { expiresIn: JWT_EXPIRES_IN });
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
 }
 
 // POST /api/auth/register (Consumer self-registration)
